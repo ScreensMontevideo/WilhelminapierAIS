@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src * 'unsafe-inline' 'unsafe-eval'; connect-src * wss: ws: https: http:; img-src * data: blob:; style-src * 'unsafe-inline'; script-src * 'unsafe-inline' 'unsafe-eval';" />
+  <title>Wilhelminapier – Live Ship Traffic</title>
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+  <!-- Leaflet JS -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #0a1628;
+      font-family: 'Segoe UI', Arial, sans-serif;
+      color: #e0f0ff;
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Header ── */
+    #header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 20px;
+      background: linear-gradient(90deg, #0a1628, #0d2244, #0a1628);
+      border-bottom: 2px solid #1e4a7a;
+      flex-shrink: 0;
+      z-index: 1000;
+    }
+
+    #header-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .ship-icon-big {
+      font-size: 2rem;
+      filter: drop-shadow(0 0 6px #4db8ff);
+    }
+
+    #header h1 {
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #ffffff;
+      text-shadow: 0 0 12px #4db8ff88;
+    }
+
+    #header h1 span {
+      color: #4db8ff;
+    }
+
+    #clock {
+      font-size: 1.1rem;
+      font-weight: 600;
+      color: #4db8ff;
+      letter-spacing: 0.08em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ── Status bar ── */
+    #statusbar {
+      background: #0d1f3a;
+      border-bottom: 1px solid #1a3a5c;
+      padding: 5px 20px;
+      font-size: 0.78rem;
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      flex-shrink: 0;
+    }
+
+    #status-dot {
+      width: 9px; height: 9px;
+      border-radius: 50%;
+      background: #888;
+      display: inline-block;
+      transition: background 0.4s;
+      box-shadow: 0 0 0 rgba(0,0,0,0);
+    }
+    #status-dot.connected { background: #2ecc71; box-shadow: 0 0 8px #2ecc71aa; }
+    #status-dot.error     { background: #e74c3c; box-shadow: 0 0 8px #e74c3caa; }
+
+    #status-text { color: #8ab4d4; }
+    #ship-count  { color: #4db8ff; font-weight: 600; }
+    #msg-count   { color: #7ecbff88; font-size: 0.72rem; }
+
+    /* ── Main layout ── */
+    #main {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* ── Map ── */
+    #map {
+      flex: 1;
+      z-index: 1;
+    }
+
+    /* ── Sidebar ── */
+    #sidebar {
+      width: 310px;
+      background: #0b1a30;
+      border-left: 2px solid #1e4a7a;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    #sidebar-header {
+      padding: 12px 14px 8px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: #4db8ff;
+      border-bottom: 1px solid #1a3a5c;
+      flex-shrink: 0;
+    }
+
+    #ship-list {
+      overflow-y: auto;
+      flex: 1;
+      scrollbar-width: thin;
+      scrollbar-color: #1e4a7a #0b1a30;
+    }
+
+    .ship-row {
+      display: flex;
+      align-items: flex-start;
+      padding: 9px 14px;
+      border-bottom: 1px solid #0f2540;
+      cursor: pointer;
+      transition: background 0.15s;
+      gap: 10px;
+    }
+    .ship-row:hover { background: #0f2d50; }
+    .ship-row.selected { background: #142e55; border-left: 3px solid #4db8ff; padding-left: 11px; }
+
+    .ship-arrow {
+      font-size: 1.1rem;
+      margin-top: 1px;
+      flex-shrink: 0;
+      transition: transform 0.3s;
+    }
+
+    .ship-info { flex: 1; min-width: 0; }
+
+    .ship-name {
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: #e8f4ff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ship-meta {
+      font-size: 0.7rem;
+      color: #5a8ab0;
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ship-speed {
+      font-size: 0.7rem;
+      color: #4db8ff;
+      text-align: right;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    /* ── Leaflet overrides ── */
+    .ship-label {
+      background: rgba(10, 22, 40, 0.88) !important;
+      border: 1px solid #2a6a9a !important;
+      border-radius: 4px !important;
+      color: #e0f4ff !important;
+      font-family: 'Segoe UI', Arial, sans-serif !important;
+      font-size: 11px !important;
+      font-weight: 600 !important;
+      padding: 2px 5px !important;
+      white-space: nowrap !important;
+      box-shadow: 0 1px 6px rgba(0,0,0,0.6) !important;
+      pointer-events: none !important;
+    }
+    .ship-label::before { display: none !important; }
+
+    .leaflet-popup-content-wrapper {
+      background: #0d2244 !important;
+      color: #d0e8ff !important;
+      border: 1px solid #2a5a8a !important;
+      border-radius: 6px !important;
+      box-shadow: 0 2px 14px rgba(0,0,0,0.7) !important;
+    }
+    .leaflet-popup-tip { background: #0d2244 !important; }
+    .leaflet-popup-content { margin: 10px 14px !important; font-size: 0.82rem !important; line-height: 1.6 !important; }
+
+    .popup-name { font-size: 1rem; font-weight: 700; color: #4db8ff; margin-bottom: 4px; }
+    .popup-row  { display: flex; justify-content: space-between; gap: 20px; }
+    .popup-key  { color: #5a8ab0; }
+    .popup-val  { color: #d0e8ff; font-weight: 500; }
+
+    /* Scrollbar */
+    #ship-list::-webkit-scrollbar { width: 5px; }
+    #ship-list::-webkit-scrollbar-track { background: #0b1a30; }
+    #ship-list::-webkit-scrollbar-thumb { background: #1e4a7a; border-radius: 3px; }
+  </style>
+</head>
+<body>
+
+  <!-- Header -->
+  <div id="header">
+    <div id="header-left">
+      <span class="ship-icon-big">🚢</span>
+      <h1>Wilhelminapier &nbsp;·&nbsp; <span>Live Ship Traffic</span></h1>
+    </div>
+    <div id="clock">--:--:--</div>
+  </div>
+
+  <!-- Status bar -->
+  <div id="statusbar">
+    <span id="status-dot"></span>
+    <span id="status-text">Connecting…</span>
+    <span id="ship-count">0 vessels</span>
+    <span id="msg-count"></span>
+  </div>
+
+  <!-- Main content -->
+  <div id="main">
+    <div id="map"></div>
+    <div id="sidebar">
+      <div id="sidebar-header">Vessels in view</div>
+      <div id="ship-list"></div>
+    </div>
+  </div>
+
+<script>
+// ─── CONFIG ────────────────────────────────────────────────────────────
+const API_KEY = "d3eab595a90fbed89ad805a3b226a4ac9b6b9a78";
+
+// Nieuwe Maas between Maastunnel and Willemsbrug
+// Bounding box: slightly wider than the visible stretch for early pickup
+const BBOX = [[51.890, 4.460], [51.920, 4.510]];  // [SW corner, NE corner]
+const MAP_CENTER = [51.905, 4.484];
+const MAP_ZOOM   = 15;
+
+// Drop ships not updated in this many milliseconds
+const STALE_MS = 5 * 60 * 1000;   // 5 minutes
+// ───────────────────────────────────────────────────────────────────────
+
+// ── Map init ──
+const map = L.map('map', {
+  center: MAP_CENTER,
+  zoom: MAP_ZOOM,
+  zoomControl: true,
+  attributionControl: false
+});
+
+// Dark nautical tile layer (no API key needed)
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  maxZoom: 19,
+  subdomains: 'abcd'
+}).addTo(map);
+
+// Optional: very subtle attribution
+L.control.attribution({ prefix: false })
+  .addAttribution('© <a href="https://carto.com/" style="color:#4db8ff">CartoDB</a> | AIS © <a href="https://aisstream.io" style="color:#4db8ff">aisstream.io</a>')
+  .addTo(map);
+
+// Bounding box highlight (subtle)
+L.rectangle(
+  [[BBOX[0][0], BBOX[0][1]], [BBOX[1][0], BBOX[1][1]]],
+  { color: '#1e4a7a', weight: 1, fill: false, dashArray: '4 4', opacity: 0.4 }
+).addTo(map);
+
+// ── Ship state ──
+const ships = {};   // MMSI → { marker, label, data, lastSeen }
+let msgCount = 0;
+let selectedMMSI = null;
+
+// ── Clock ──
+function updateClock() {
+  const now = new Date();
+  document.getElementById('clock').textContent =
+    now.toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+// ── Ship SVG arrow marker (rotates by heading/COG) ──
+function makeShipIcon(heading, color = '#4db8ff') {
+  const rot = (heading != null && heading < 360) ? heading : 0;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 28" width="20" height="28">
+    <polygon points="10,1 18,27 10,21 2,27" fill="${color}" stroke="#fff" stroke-width="1.2" opacity="0.92"/>
+  </svg>`;
+  return L.divIcon({
+    html: svg,
+    className: '',
+    iconSize: [20, 28],
+    iconAnchor: [10, 14],
+    popupAnchor: [0, -14]
+  });
+}
+
+// Colour by nav status / speed
+function shipColor(data) {
+  if (data.navStatus === 1) return '#f39c12';   // at anchor
+  if (data.navStatus === 5) return '#95a5a6';   // moored
+  if (data.sog != null && data.sog > 0.3) return '#2ecc71';  // underway
+  return '#4db8ff';  // default
+}
+
+// ── Popup HTML ──
+function popupHTML(d) {
+  const sog   = d.sog   != null ? d.sog.toFixed(1)   + ' kn'  : '—';
+  const cog   = d.cog   != null ? d.cog.toFixed(0)   + '°'    : '—';
+  const hdg   = d.heading != null && d.heading < 360 ? d.heading + '°' : '—';
+  const nav   = navStatusText(d.navStatus);
+  const age   = d.lastSeen ? Math.round((Date.now() - d.lastSeen) / 1000) + 's ago' : '—';
+  return `<div class="popup-name">${d.name || 'MMSI ' + d.mmsi}</div>
+    <div class="popup-row"><span class="popup-key">MMSI</span><span class="popup-val">${d.mmsi}</span></div>
+    <div class="popup-row"><span class="popup-key">Speed</span><span class="popup-val">${sog}</span></div>
+    <div class="popup-row"><span class="popup-key">Course</span><span class="popup-val">${cog}</span></div>
+    <div class="popup-row"><span class="popup-key">Heading</span><span class="popup-val">${hdg}</span></div>
+    <div class="popup-row"><span class="popup-key">Status</span><span class="popup-val">${nav}</span></div>
+    <div class="popup-row"><span class="popup-key">Updated</span><span class="popup-val">${age}</span></div>`;
+}
+
+function navStatusText(s) {
+  const labels = {0:'Underway',1:'At anchor',2:'Not under command',3:'Restricted manoeuvrability',
+    4:'Constrained by draught',5:'Moored',6:'Aground',7:'Engaged in fishing',8:'Underway sailing',15:'—'};
+  return labels[s] || '—';
+}
+
+// ── Create or update a ship on the map ──
+function upsertShip(mmsi, lat, lon, name, sog, cog, heading, navStatus) {
+  const color = shipColor({ sog, navStatus });
+  const icon  = makeShipIcon(heading ?? cog, color);
+  const displayName = name && name.trim() ? name.trim() : `MMSI ${mmsi}`;
+
+  if (ships[mmsi]) {
+    // Update existing
+    const s = ships[mmsi];
+    s.data = { mmsi, name: displayName, sog, cog, heading, navStatus, lastSeen: Date.now(), lat, lon };
+    s.marker.setLatLng([lat, lon]);
+    s.marker.setIcon(icon);
+    s.marker.setPopupContent(popupHTML(s.data));
+    s.label.setLatLng([lat, lon]);
+    s.lastSeen = Date.now();
+    if (selectedMMSI === mmsi) {
+      // keep popup open and updated
+      s.marker.openPopup();
+    }
+  } else {
+    // Create new
+    const data = { mmsi, name: displayName, sog, cog, heading, navStatus, lastSeen: Date.now(), lat, lon };
+    const marker = L.marker([lat, lon], { icon })
+      .bindPopup(popupHTML(data), { maxWidth: 240 })
+      .addTo(map);
+
+    // Always-visible name label
+    const label = L.marker([lat, lon], {
+      icon: L.divIcon({
+        html: `<div class="ship-label">${displayName}</div>`,
+        className: '',
+        iconSize: null,
+        iconAnchor: [-12, 10]
+      }),
+      interactive: false,
+      zIndexOffset: -100
+    }).addTo(map);
+
+    marker.on('click', () => {
+      selectedMMSI = mmsi;
+      updateSidebar();
+    });
+
+    ships[mmsi] = { marker, label, data, lastSeen: Date.now() };
+  }
+
+  updateSidebarEntry(mmsi);
+  updateShipCount();
+}
+
+// ── Remove a ship ──
+function removeShip(mmsi) {
+  if (!ships[mmsi]) return;
+  ships[mmsi].marker.remove();
+  ships[mmsi].label.remove();
+  delete ships[mmsi];
+  updateShipCount();
+  updateSidebar();
+}
+
+// ── Stale-ship cleanup every 60 s ──
+setInterval(() => {
+  const now = Date.now();
+  Object.keys(ships).forEach(mmsi => {
+    if (now - ships[mmsi].lastSeen > STALE_MS) removeShip(mmsi);
+  });
+}, 60_000);
+
+// ── Update label text when name arrives ──
+function refreshLabel(mmsi) {
+  if (!ships[mmsi]) return;
+  const d = ships[mmsi].data;
+  ships[mmsi].label.setIcon(L.divIcon({
+    html: `<div class="ship-label">${d.name}</div>`,
+    className: '',
+    iconSize: null,
+    iconAnchor: [-12, 10]
+  }));
+}
+
+// ── Sidebar ──
+function arrowEmoji(cog) {
+  if (cog == null) return '⬛';
+  const dirs = ['⬆️','↗️','➡️','↘️','⬇️','↙️','⬅️','↖️'];
+  return dirs[Math.round(((cog % 360) + 360) % 360 / 45) % 8];
+}
+
+function updateSidebarEntry(mmsi) {
+  // Full rebuild is fine given typical vessel count in this bounding box
+  updateSidebar();
+}
+
+function updateSidebar() {
+  const list = document.getElementById('ship-list');
+  const sorted = Object.values(ships)
+    .sort((a, b) => (b.data.sog ?? 0) - (a.data.sog ?? 0));
+
+  list.innerHTML = '';
+  sorted.forEach(s => {
+    const d   = s.data;
+    const row = document.createElement('div');
+    row.className = 'ship-row' + (selectedMMSI == d.mmsi ? ' selected' : '');
+    row.innerHTML = `
+      <div class="ship-arrow">${arrowEmoji(d.cog)}</div>
+      <div class="ship-info">
+        <div class="ship-name">${d.name}</div>
+        <div class="ship-meta">MMSI ${d.mmsi} · ${navStatusText(d.navStatus)}</div>
+      </div>
+      <div class="ship-speed">${d.sog != null ? d.sog.toFixed(1) + ' kn' : '—'}</div>`;
+    row.addEventListener('click', () => {
+      selectedMMSI = d.mmsi;
+      map.setView([d.lat, d.lon], Math.max(map.getZoom(), 15));
+      ships[d.mmsi]?.marker.openPopup();
+      updateSidebar();
+    });
+    list.appendChild(row);
+  });
+}
+
+function updateShipCount() {
+  const n = Object.keys(ships).length;
+  document.getElementById('ship-count').textContent = n + (n === 1 ? ' vessel' : ' vessels');
+}
+
+// ── WebSocket connection ──
+let ws;
+let reconnectDelay = 3000;
+
+function connect() {
+  setStatus('Connecting…', '');
+  ws = new WebSocket("wss://stream.aisstream.io/v0/stream");
+
+  ws.onopen = () => {
+    console.log("WebSocket connected to aisstream.io");
+    reconnectDelay = 3000;
+    const sub = {
+      APIKey: API_KEY,
+      BoundingBoxes: [
+        [
+          [BBOX[0][0], BBOX[0][1]],
+          [BBOX[1][0], BBOX[1][1]]
+        ]
+      ],
+      FilterMessageTypes: ["PositionReport", "ShipStaticData", "StandardClassBPositionReport", "ExtendedClassBPositionReport"]
+    };
+    console.log("Sending subscription:", JSON.stringify(sub));
+    ws.send(JSON.stringify(sub));
+    setStatus('Connected — receiving live AIS data', 'connected');
+  };
+
+  ws.onmessage = (event) => {
+    msgCount++;
+    if (msgCount % 10 === 0) {
+      document.getElementById('msg-count').textContent = `(${msgCount} msgs received)`;
+    }
+
+    let msg;
+    try { msg = JSON.parse(event.data); } catch { return; }
+    if (msgCount <= 5) console.log("AIS message received:", msg);
+
+    const type = msg.MessageType;
+    const meta = msg.MetaData;
+    if (!meta) return;
+
+    const mmsi = meta.MMSI;
+    const lat  = meta.latitude;
+    const lon  = meta.longitude;
+    const name = meta.ShipName?.trim() || '';
+
+    if (!mmsi || lat == null || lon == null) return;
+
+    if (type === 'PositionReport' || type === 'StandardClassBPositionReport' || type === 'ExtendedClassBPositionReport') {
+      const inner = msg.Message?.[type] || {};
+      upsertShip(
+        mmsi, lat, lon, name,
+        inner.Sog,
+        inner.Cog,
+        inner.TrueHeading,
+        inner.NavigationalStatus
+      );
+    } else if (type === 'ShipStaticData') {
+      // Update name on existing ship if we have it; keep position
+      const n = msg.Message?.ShipStaticData?.Name?.trim() || name;
+      if (ships[mmsi]) {
+        ships[mmsi].data.name = n || ships[mmsi].data.name;
+        refreshLabel(mmsi);
+        updateSidebar();
+      }
+    }
+  };
+
+  ws.onerror = (e) => { console.error("WebSocket error:", e); setStatus('Connection error', 'error'); }
+
+  ws.onclose = (e) => {
+    console.warn("WebSocket closed:", e.code, e.reason);
+    setStatus(`Reconnecting in ${reconnectDelay / 1000}s…`, 'error');
+    setTimeout(() => {
+      reconnectDelay = Math.min(reconnectDelay * 1.5, 30000);
+      connect();
+    }, reconnectDelay);
+  };
+}
+
+function setStatus(text, state) {
+  document.getElementById('status-text').textContent = text;
+  const dot = document.getElementById('status-dot');
+  dot.className = 'status-dot ' + state;
+  dot.id = 'status-dot';
+  if (state === 'connected') dot.classList.add('connected');
+  else if (state === 'error') dot.classList.add('error');
+}
+
+// ── Go! ──
+connect();
+</script>
+</body>
+</html>
